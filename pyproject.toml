@@ -1,0 +1,22 @@
+[project]
+name = "sintoniaq"
+version = "1.0.0"
+description = "Motor de otimizacao quantica com IBM Qiskit (QAOA/QUBO) para alocacao de demandas e protecao de carga cognitiva em equipes neurodiversas."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+  "numpy>=1.26.0",
+  "scipy>=1.12.0",
+]
+
+[project.optional-dependencies]
+quantum = [
+  "qiskit>=1.2.0",
+  "qiskit-aer>=0.15.0",
+  "qiskit-ibm-runtime>=0.28.0",
+]
+api = [
+  "fastapi>=0.115.0",
+  "uvicorn>=0.30.0",
+]
