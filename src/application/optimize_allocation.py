@@ -18,6 +18,7 @@ from ..domain.qubo_formulator import (
     evaluate_qubo_energy,
     qubo_to_ising,
 )
+from ..quantum.benchmarks import evaluate_qaoa_benchmark
 from ..quantum.qaoa_solver import solve_ising_with_qaoa
 from ..quantum.qiskit_circuit import export_qaoa_openqasm3
 
@@ -89,8 +90,30 @@ def run_cognitive_allocation(
     )
 
 
+def run_cognitive_allocation_with_benchmark(
+    tasks: List[WorkTask],
+    members: List[TeamMemberProfile],
+    config: OptimizationConfig | None = None,
+) -> dict:
+    """Executa alocacao QAOA e anexa metricas exatas de benchmark quantico."""
+    cfg = config or OptimizationConfig()
+    q_matrix, labels = build_qubo_matrix(tasks, members, cfg)
+    hamiltonian = qubo_to_ising(q_matrix, labels)
+    solution = solve_ising_with_qaoa(
+        hamiltonian=hamiltonian,
+        layers=cfg.qaoa_layers,
+        max_iterations=cfg.max_optimizer_iterations,
+        seed=cfg.random_seed,
+    )
+    report = run_cognitive_allocation(tasks, members, cfg)
+    benchmark = evaluate_qaoa_benchmark(hamiltonian, solution)
+    payload = asdict(report)
+    payload["benchmark"] = asdict(benchmark)
+    return payload
+
+
 def get_preset_scenarios() -> Dict[str, Tuple[List[WorkTask], List[TeamMemberProfile]]]:
-    """Retorna cenarios reais multissetoriais (Tecnologia e Financeiro)."""
+    """Retorna cenarios reais multissetoriais (Tecnologia, Financeiro e Operacoes)."""
     tech_members = [
         TeamMemberProfile(
             member_id="M1",
@@ -209,9 +232,69 @@ def get_preset_scenarios() -> Dict[str, Tuple[List[WorkTask], List[TeamMemberPro
         ),
     ]
 
+    ops_members = [
+        TeamMemberProfile(
+            member_id="O1",
+            display_name="Gabriela (Planejamento)",
+            role="Roteirizacao e Estoque",
+            preferred_channel="visual_checklist",
+            cognitive_capacity=6.0,
+            deep_focus_affinity=0.88,
+            ambiguity_sensitivity=0.78,
+        ),
+        TeamMemberProfile(
+            member_id="O2",
+            display_name="Henrique (Operacoes)",
+            role="Coordenacao de Turno",
+            preferred_channel="sync_brief",
+            cognitive_capacity=6.5,
+            deep_focus_affinity=0.28,
+            ambiguity_sensitivity=0.22,
+        ),
+        TeamMemberProfile(
+            member_id="O3",
+            display_name="Iara (Qualidade)",
+            role="Documentacao de Processos",
+            preferred_channel="async_text",
+            cognitive_capacity=6.0,
+            deep_focus_affinity=0.92,
+            ambiguity_sensitivity=0.84,
+        ),
+    ]
+    ops_tasks = [
+        WorkTask(
+            task_id="TO1",
+            title="Reorganizar escala de entregas com imprevistos em tempo real",
+            sector="Operacoes",
+            channel_required="sync_brief",
+            cognitive_load=2.8,
+            requires_deep_focus=False,
+            objectivity_score=0.38,
+        ),
+        WorkTask(
+            task_id="TO2",
+            title="Atualizar manual tecnico de procedimentos escritos",
+            sector="Operacoes",
+            channel_required="async_text",
+            cognitive_load=3.2,
+            requires_deep_focus=True,
+            objectivity_score=0.93,
+        ),
+        WorkTask(
+            task_id="TO3",
+            title="Auditar inventario do setor B via lista numerada",
+            sector="Operacoes",
+            channel_required="visual_checklist",
+            cognitive_load=3.0,
+            requires_deep_focus=True,
+            objectivity_score=0.91,
+        ),
+    ]
+
     return {
         "tecnologia": (tech_tasks, tech_members),
         "financeiro": (finance_tasks, finance_members),
+        "operacoes": (ops_tasks, ops_members),
     }
 
 

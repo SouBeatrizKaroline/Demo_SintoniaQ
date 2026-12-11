@@ -42,7 +42,7 @@
           <p class="subtitle">Otimizacao quantica (QAOA / IBM Qiskit) para protecao cognitiva em equipes</p>
         </div>
       </div>
-      <div class="status-badge" id="engine-badge">Simulador QAOA pronto (OpenQASM 3.0)</div>
+      <div class="status-badge" id="engine-badge">QAOA Statevector + Ruido NISQ + OpenQASM 3.0</div>
     </div>
   </nav>
 
@@ -64,6 +64,10 @@
             <strong>Financeiro e Auditoria</strong>
             <span>3 tarefas, 3 integrantes (9 qubits)</span>
           </button>
+          <button type="button" class="option-card" data-scenario="operacoes">
+            <strong>Operacoes e Logistica</strong>
+            <span>3 tarefas, 3 integrantes (9 qubits)</span>
+          </button>
         </div>
       </div>
 
@@ -76,6 +80,14 @@
         </select>
       </div>
 
+      <div class="field-group">
+        <label for="noise-slider" class="field-label">
+          Ruido simulado de hardware NISQ: <strong id="noise-value">2%</strong>
+        </label>
+        <input id="noise-slider" type="range" min="0" max="12" step="1" value="2" class="range-input" />
+        <p class="muted small-note">Simula decoerencia depolarizante e erro de leitura tipicos de processadores quanticos atuais.</p>
+      </div>
+
       <div id="scenario-preview" class="preview-lists"></div>
 
       <button type="button" class="primary-btn" id="run-btn">
@@ -85,15 +97,22 @@
 
     <section class="results-column" aria-live="polite">
       <article class="card metrics-card">
-        <h2>2. Resultado da Alocacao com Protecao Cognitiva</h2>
-        <div class="kpi-row" id="kpi-row">
+        <div class="card-title-row">
+          <h2>2. Alocacao Otima e Balanco Cognitivo</h2>
+          <button type="button" class="secondary-btn" id="download-json-btn">Exportar Relatorio JSON</button>
+        </div>
+        <div class="kpi-row">
           <div class="kpi-box">
             <span class="kpi-label">Reducao de friccao</span>
             <strong class="kpi-value" id="kpi-reduction">0%</strong>
           </div>
           <div class="kpi-box">
+            <span class="kpi-label">Razao de aproximacao</span>
+            <strong class="kpi-value" id="kpi-approx">0%</strong>
+          </div>
+          <div class="kpi-box">
             <span class="kpi-label">Energia QUBO</span>
-            <strong class="kpi-value" id="kpi-energy">0.00</strong>
+            <strong class="kpi-value" id="kpi-energy">0,00</strong>
           </div>
           <div class="kpi-box">
             <span class="kpi-label">Qubits / Camadas</span>
@@ -101,13 +120,23 @@
           </div>
         </div>
         <div id="assignments-list" class="assignments-list"></div>
+        <h3 class="sub-heading">Uso do orcamento cognitivo diario por integrante</h3>
+        <div id="load-bars" class="probs-list"></div>
       </article>
 
       <article class="card circuit-card">
-        <h2>3. Circuito Quantico QAOA e Distribuicao de Estados</h2>
+        <h2>3. Circuito QAOA, Convergencia Variacional e Medicao</h2>
         <div id="circuit-svg-wrap" class="circuit-wrap" aria-label="Diagrama vetorial do circuito QAOA"></div>
-        <h3>Estados mais provaveis na medicao quantica</h3>
-        <div id="probs-list" class="probs-list"></div>
+        <div class="two-col-viz">
+          <div>
+            <h3>Convergencia de energia &lt;H_C&gt;</h3>
+            <div id="convergence-svg-wrap" class="circuit-wrap"></div>
+          </div>
+          <div>
+            <h3>Estados mais provaveis (com ruido NISQ)</h3>
+            <div id="probs-list" class="probs-list"></div>
+          </div>
+        </div>
       </article>
 
       <article class="card qasm-card">

@@ -24,10 +24,23 @@ const SCENARIOS = {
       { id: "TF2", title: "Documentar divergencias fiscais via resumo escrito", channel: "async_text", load: 3.5, deepFocus: true, objectivity: 0.88 },
       { id: "TF3", title: "Conferir planilha de reembolsos por criterios numerados", channel: "visual_checklist", load: 3.0, deepFocus: true, objectivity: 0.90 }
     ]
+  },
+  operacoes: {
+    members: [
+      { id: "O1", name: "Gabriela (Planejamento)", channel: "visual_checklist", capacity: 6.0, focus: 0.88, ambiguity: 0.78 },
+      { id: "O2", name: "Henrique (Operacoes)", channel: "sync_brief", capacity: 6.5, focus: 0.28, ambiguity: 0.22 },
+      { id: "O3", name: "Iara (Qualidade)", channel: "async_text", capacity: 6.0, focus: 0.92, ambiguity: 0.84 }
+    ],
+    tasks: [
+      { id: "TO1", title: "Reorganizar escala de entregas com imprevistos em tempo real", channel: "sync_brief", load: 2.8, deepFocus: false, objectivity: 0.38 },
+      { id: "TO2", title: "Atualizar manual tecnico de procedimentos escritos", channel: "async_text", load: 3.2, deepFocus: true, objectivity: 0.93 },
+      { id: "TO3", title: "Auditar inventario do setor B via lista numerada", channel: "visual_checklist", load: 3.0, deepFocus: true, objectivity: 0.91 }
+    ]
   }
 };
 
 let currentScenario = "tecnologia";
+let lastExportReport = null;
 
 function computeFriction(task, member) {
   const channelCost = task.channel === member.channel ? 0.0 : 2.5;
@@ -94,11 +107,13 @@ function buildQuboAndIsing(tasks, members) {
   return { n, Q, linear, quadratic, offset };
 }
 
-function simulateQaoaBrowser(ising, layers) {
+function simulateQaoaBrowser(ising, layers, noiseRate) {
   const n = ising.n;
   const dim = 1 << n;
   const diag = new Float64Array(dim);
 
+  let minE = Infinity;
+  let maxE = -Infinity;
   for (let s = 0; s < dim; s++) {
     let e = ising.offset;
     for (const [qStr, coeff] of Object.entries(ising.linear)) {
@@ -112,6 +127,8 @@ function simulateQaoaBrowser(ising, layers) {
       e += coeff * zi * zj;
     }
     diag[s] = e;
+    if (e < minE) minE = e;
+    if (e > maxE) maxE = e;
   }
 
   let mean = 0;
@@ -124,8 +141,7 @@ function simulateQaoaBrowser(ising, layers) {
   function runState(gammas, betas) {
     const re = new Float64Array(dim);
     const im = new Float64Array(dim);
-    const amp = 1 / Math.sqrt(dim);
-    re.fill(amp);
+    re.fill(1 / Math.sqrt(dim));
 
     for (let l = 0; l < layers; l++) {
       const g = gammas[l];
@@ -171,6 +187,7 @@ function simulateQaoaBrowser(ising, layers) {
   const gammas = Array.from({ length: layers }, (_, i) => (0.35 + 0.25 * i) / scale);
   const betas = Array.from({ length: layers }, (_, i) => 0.55 - 0.12 * i);
   let best = runState(gammas, betas);
+  const history = [mean, best.expVal];
 
   const steps = [0.22, 0.1, 0.04];
   for (const step of steps) {
@@ -180,6 +197,7 @@ function simulateQaoaBrowser(ising, layers) {
         const cand = runState(gammas, betas);
         if (cand.expVal < best.expVal) {
           best = cand;
+          history.push(best.expVal);
         } else {
           gammas[l] -= delta;
         }
@@ -189,6 +207,7 @@ function simulateQaoaBrowser(ising, layers) {
         const cand = runState(gammas, betas);
         if (cand.expVal < best.expVal) {
           best = cand;
+          history.push(best.expVal);
         } else {
           betas[l] -= delta;
         }
@@ -196,11 +215,21 @@ function simulateQaoaBrowser(ising, layers) {
     }
   }
 
+  const eps = Math.min(Math.max(noiseRate, 0), 0.35);
+  const noisyProbs = new Float64Array(dim);
+  let noisyExp = 0;
+  for (let s = 0; s < dim; s++) {
+    noisyProbs[s] = (1 - eps) * best.probs[s] + eps * (1 / dim);
+    noisyExp += noisyProbs[s] * diag[s];
+  }
+
+  const approxRatio = Math.max(0, Math.min(1, (maxE - noisyExp) / Math.max(maxE - minE, 1e-9)));
+
   const ranked = [];
   for (let s = 0; s < dim; s++) {
     ranked.push({
       bitstring: s.toString(2).padStart(n, "0"),
-      prob: best.probs[s],
+      prob: noisyProbs[s],
       energy: diag[s]
     });
   }
@@ -212,6 +241,8 @@ function simulateQaoaBrowser(ising, layers) {
     gammas,
     betas,
     winner,
+    approxRatio,
+    history,
     topProbs: ranked.slice(0, 5)
   };
 }
@@ -246,40 +277,65 @@ function buildOpenQasm(ising, gammas, betas) {
 }
 
 function renderCircuitSvg(numQubits, layers) {
-  const rowH = 26;
-  const h = numQubits * rowH + 26;
-  const w = 130 + layers * 170 + 80;
+  const rowH = 24;
+  const h = numQubits * rowH + 24;
+  const w = 130 + layers * 165 + 75;
   let svg = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Circuito QAOA de ${numQubits} qubits">`;
 
   for (let q = 0; q < numQubits; q++) {
-    const y = 20 + q * rowH;
+    const y = 18 + q * rowH;
     svg += `<text x="8" y="${y + 4}" font-size="11" fill="currentColor" font-family="monospace">q[${q}]</text>`;
     svg += `<line x1="48" y1="${y}" x2="${w - 20}" y2="${y}" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.5"/>`;
-    svg += `<rect x="58" y="${y - 10}" width="24" height="20" rx="4" fill="#0f766e"/>`;
+    svg += `<rect x="58" y="${y - 9}" width="24" height="18" rx="4" fill="#0f766e"/>`;
     svg += `<text x="70" y="${y + 4}" text-anchor="middle" font-size="11" fill="#ffffff" font-weight="700">H</text>`;
   }
 
   for (let l = 0; l < layers; l++) {
-    const xBase = 105 + l * 170;
-    svg += `<rect x="${xBase}" y="10" width="76" height="${h - 20}" rx="8" fill="#3730a3" fill-opacity="0.14" stroke="#3730a3" stroke-width="1.4"/>`;
-    svg += `<text x="${xBase + 38}" y="${h / 2 + 4}" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">U_C(γ${l + 1})</text>`;
+    const xBase = 102 + l * 165;
+    svg += `<rect x="${xBase}" y="8" width="74" height="${h - 16}" rx="8" fill="#3730a3" fill-opacity="0.14" stroke="#3730a3" stroke-width="1.4"/>`;
+    svg += `<text x="${xBase + 37}" y="${h / 2 + 4}" text-anchor="middle" font-size="12" fill="currentColor" font-weight="700">U_C(γ${l + 1})</text>`;
 
     for (let q = 0; q < numQubits; q++) {
-      const y = 20 + q * rowH;
-      svg += `<rect x="${xBase + 92}" y="${y - 10}" width="54" height="20" rx="4" fill="#0f766e" fill-opacity="0.88"/>`;
-      svg += `<text x="${xBase + 119}" y="${y + 4}" text-anchor="middle" font-size="10" fill="#ffffff" font-weight="600">RX(2β${l + 1})</text>`;
+      const y = 18 + q * rowH;
+      svg += `<rect x="${xBase + 88}" y="${y - 9}" width="54" height="18" rx="4" fill="#0f766e" fill-opacity="0.88"/>`;
+      svg += `<text x="${xBase + 115}" y="${y + 4}" text-anchor="middle" font-size="10" fill="#ffffff" font-weight="600">RX(2β${l + 1})</text>`;
     }
   }
 
-  const xM = w - 58;
+  const xM = w - 54;
   for (let q = 0; q < numQubits; q++) {
-    const y = 20 + q * rowH;
-    svg += `<rect x="${xM}" y="${y - 10}" width="28" height="20" rx="4" fill="#182220"/>`;
+    const y = 18 + q * rowH;
+    svg += `<rect x="${xM}" y="${y - 9}" width="28" height="18" rx="4" fill="#182220"/>`;
     svg += `<text x="${xM + 14}" y="${y + 4}" text-anchor="middle" font-size="10" fill="#ffffff" font-weight="700">M</text>`;
   }
 
   svg += "</svg>";
   return svg;
+}
+
+function renderConvergenceSvg(history) {
+  const w = 310;
+  const h = 155;
+  const pad = 24;
+  const minV = Math.min(...history);
+  const maxV = Math.max(...history);
+  const span = Math.max(maxV - minV, 1e-6);
+
+  const pts = history.map((val, idx) => {
+    const x = pad + (idx / Math.max(history.length - 1, 1)) * (w - 2 * pad);
+    const y = h - pad - ((val - minV) / span) * (h - 2 * pad);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img" aria-label="Curva de convergencia de energia do QAOA">
+      <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="currentColor" stroke-opacity="0.35" />
+      <line x1="${pad}" y1="${pad}" x2="${pad}" y2="${h - pad}" stroke="currentColor" stroke-opacity="0.35" />
+      <polyline fill="none" stroke="#0f766e" stroke-width="2.5" points="${pts}" />
+      <text x="${pad + 4}" y="${pad + 8}" font-size="10" fill="currentColor">Inicio: ${history[0].toFixed(1)}</text>
+      <text x="${w - pad - 76}" y="${h - pad - 6}" font-size="10" fill="currentColor">Final: ${history[history.length - 1].toFixed(1)}</text>
+    </svg>
+  `;
 }
 
 function renderScenarioPreview() {
@@ -302,13 +358,18 @@ function renderScenarioPreview() {
 function runOptimization() {
   const sc = SCENARIOS[currentScenario];
   const layers = Number(document.getElementById("layers-select").value);
+  const noisePct = Number(document.getElementById("noise-slider").value);
+  document.getElementById("noise-value").textContent = `${noisePct}%`;
+
   const ising = buildQuboAndIsing(sc.tasks, sc.members);
-  const result = simulateQaoaBrowser(ising, layers);
+  const result = simulateQaoaBrowser(ising, layers, noisePct / 100);
 
   const bitstr = result.winner.bitstring;
   const nMembers = sc.members.length;
   let quantumFriction = 0;
   let baselineFriction = 0;
+  const memberLoads = Object.fromEntries(sc.members.map((m) => [m.name, { used: 0, cap: m.capacity }]));
+  const assignments = [];
   const rowsHtml = [];
 
   sc.tasks.forEach((task, tIdx) => {
@@ -322,13 +383,16 @@ function runOptimization() {
     const chosen = assigned || sc.members[tIdx % nMembers];
     const fr = computeFriction(task, chosen);
     quantumFriction += fr;
+    memberLoads[chosen.name].used += task.load;
+    assignments.push({ task: task.id, title: task.title, member: chosen.name, load: task.load, friction: fr });
+
     rowsHtml.push(`
       <div class="assignment-item">
         <div>
           <strong>${task.id}: ${task.title}</strong>
           <div class="assignment-meta">Alocada para ${chosen.name}</div>
         </div>
-        <div class="assignment-meta">Carga: ${task.load} | Friccao: ${fr.toFixed(2)}</div>
+        <div class="assignment-meta">Carga: ${task.load} | Friccao: ${fr.toFixed(2).replace(".", ",")}</div>
       </div>
     `);
   });
@@ -336,12 +400,27 @@ function runOptimization() {
   const reduction = baselineFriction > 0
     ? (((baselineFriction - quantumFriction) / baselineFriction) * 100).toFixed(1)
     : "0.0";
+  const approxPct = (result.approxRatio * 100).toFixed(1);
 
   document.getElementById("kpi-reduction").textContent = `${reduction.replace(".", ",")}%`;
+  document.getElementById("kpi-approx").textContent = `${approxPct.replace(".", ",")}%`;
   document.getElementById("kpi-energy").textContent = result.winner.energy.toFixed(2).replace(".", ",");
   document.getElementById("kpi-qubits").textContent = `${ising.n} / p=${layers}`;
   document.getElementById("assignments-list").innerHTML = rowsHtml.join("");
+
+  document.getElementById("load-bars").innerHTML = Object.entries(memberLoads).map(([name, info]) => {
+    const pct = Math.min(100, (info.used / info.cap) * 100);
+    return `
+      <div class="prob-row">
+        <span>${name.split(" ")[0]}</span>
+        <div class="prob-bar-bg"><div class="prob-bar-fill" style="width:${pct.toFixed(0)}%"></div></div>
+        <span>${info.used.toFixed(1).replace(".", ",")}/${info.cap.toFixed(1).replace(".", ",")}</span>
+      </div>
+    `;
+  }).join("");
+
   document.getElementById("circuit-svg-wrap").innerHTML = renderCircuitSvg(ising.n, layers);
+  document.getElementById("convergence-svg-wrap").innerHTML = renderConvergenceSvg(result.history);
 
   document.getElementById("probs-list").innerHTML = result.topProbs.map((item) => {
     const pct = (item.prob * 100).toFixed(1);
@@ -354,7 +433,20 @@ function runOptimization() {
     `;
   }).join("");
 
-  document.getElementById("qasm-output").textContent = buildOpenQasm(ising, result.gammas, result.betas);
+  const qasm = buildOpenQasm(ising, result.gammas, result.betas);
+  document.getElementById("qasm-output").textContent = qasm;
+
+  lastExportReport = {
+    scenario: currentScenario,
+    num_qubits: ising.n,
+    qaoa_layers: layers,
+    nisq_noise_pct: noisePct,
+    best_bitstring: bitstr,
+    friction_reduction_pct: Number(reduction),
+    approximation_ratio_pct: Number(approxPct),
+    assignments,
+    openqasm3: qasm
+  };
 }
 
 function bindUi() {
@@ -394,6 +486,7 @@ function bindUi() {
 
   document.getElementById("run-btn").addEventListener("click", runOptimization);
   document.getElementById("layers-select").addEventListener("change", runOptimization);
+  document.getElementById("noise-slider").addEventListener("input", runOptimization);
 
   document.getElementById("copy-qasm-btn").addEventListener("click", async () => {
     const text = document.getElementById("qasm-output").textContent;
@@ -406,6 +499,17 @@ function bindUi() {
     } catch {
       document.getElementById("copy-qasm-btn").textContent = "Selecione e copie o bloco";
     }
+  });
+
+  document.getElementById("download-json-btn").addEventListener("click", () => {
+    if (!lastExportReport) return;
+    const blob = new Blob([JSON.stringify(lastExportReport, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `sintoniaq_${currentScenario}_qaoa.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   });
 }
 

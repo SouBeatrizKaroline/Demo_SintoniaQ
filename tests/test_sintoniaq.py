@@ -1,4 +1,4 @@
-"""Testes unitarios para formulacao QUBO, equivalencia Ising, QAOA e OpenQASM 3.0."""
+"""Testes unitarios para formulacao QUBO, equivalencia Ising, QAOA, benchmark e ruido NISQ."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import unittest
 from src.application.optimize_allocation import (
     get_preset_scenarios,
     run_cognitive_allocation,
+    run_cognitive_allocation_with_benchmark,
 )
 from src.domain.models import OptimizationConfig, TeamMemberProfile, WorkTask
 from src.domain.qubo_formulator import (
@@ -15,6 +16,11 @@ from src.domain.qubo_formulator import (
     evaluate_qubo_energy,
     qubo_to_ising,
 )
+from src.quantum.benchmarks import (
+    build_nisq_noisy_distribution,
+    evaluate_qaoa_benchmark,
+)
+from src.quantum.qaoa_solver import solve_ising_with_qaoa
 from src.quantum.qiskit_circuit import export_qaoa_openqasm3
 
 
@@ -98,21 +104,47 @@ class TestSintoniaQ(unittest.TestCase):
         self.assertIn("rx(", qasm)
         self.assertIn("c = measure q;", qasm)
 
-    def test_preset_scenarios_run_cleanly(self) -> None:
-        """Executa cenarios multissetoriais de 9 qubits e valida cobertura."""
+    def test_all_three_preset_scenarios_run_cleanly(self) -> None:
+        """Executa cenarios de Tecnologia, Financeiro e Operacoes (9 qubits cada)."""
         scenarios = get_preset_scenarios()
-        self.assertIn("tecnologia", scenarios)
-        self.assertIn("financeiro", scenarios)
+        self.assertEqual(set(scenarios.keys()), {"tecnologia", "financeiro", "operacoes"})
 
-        tasks, members = scenarios["tecnologia"]
-        report = run_cognitive_allocation(
-            tasks,
-            members,
-            OptimizationConfig(qaoa_layers=2, max_optimizer_iterations=45),
+        for name, (tasks, members) in scenarios.items():
+            report = run_cognitive_allocation(
+                tasks,
+                members,
+                OptimizationConfig(qaoa_layers=2, max_optimizer_iterations=60),
+            )
+            self.assertEqual(report.num_qubits, 9, msg=name)
+            self.assertTrue(report.valid_coverage, msg=name)
+            self.assertGreater(report.friction_reduction_pct, 50.0, msg=name)
+
+    def test_exact_benchmark_and_approximation_ratio(self) -> None:
+        """Valida razao de aproximacao e correspondencia com otimo global exato."""
+        q_matrix, labels = build_qubo_matrix(self.tasks, self.members, self.config)
+        hamiltonian = qubo_to_ising(q_matrix, labels)
+        solution = solve_ising_with_qaoa(hamiltonian, layers=2)
+        bench = evaluate_qaoa_benchmark(hamiltonian, solution)
+
+        self.assertTrue(bench.matched_exact_optimum)
+        self.assertGreaterEqual(bench.approximation_ratio, 0.75)
+        self.assertLessEqual(bench.approximation_ratio, 1.0)
+        self.assertLess(bench.qaoa_expected_energy, bench.random_expected_energy)
+
+    def test_nisq_noise_simulation_preserves_valid_distribution(self) -> None:
+        """Confirma que a distribuicao com ruido NISQ soma aproximadamente 1.0."""
+        ideal = {"1001": 0.72, "0110": 0.18, "1010": 0.10}
+        noisy = build_nisq_noisy_distribution(
+            ideal, depolarizing_rate=0.03, readout_error=0.015, shots=1024, seed=7
         )
-        self.assertEqual(report.num_qubits, 9)
-        self.assertTrue(report.valid_coverage)
-        self.assertLessEqual(report.quantum_friction_total, report.baseline_friction_total + 1e-6)
+        self.assertAlmostEqual(sum(noisy.values()), 1.0, places=2)
+        self.assertEqual(max(noisy, key=noisy.get), "1001")
+
+    def test_allocation_with_benchmark_payload(self) -> None:
+        """Verifica serializacao completa do relatorio com bloco de benchmark."""
+        payload = run_cognitive_allocation_with_benchmark(self.tasks, self.members, self.config)
+        self.assertIn("benchmark", payload)
+        self.assertTrue(payload["benchmark"]["matched_exact_optimum"])
 
     def test_privacy_by_design_no_clinical_fields(self) -> None:
         """Confirma que o modelo de perfil nao armazena atributos clinicos."""
